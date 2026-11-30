@@ -145,3 +145,4 @@ ORDER BY customer_id, month_trunc
 
 
 --What is the percentage of customers who increase their closing balance by more than 5%?
+

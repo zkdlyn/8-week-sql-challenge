@@ -3537,7 +3537,7 @@ VALUES
   ('500', '2', '2', '2020-04-15', '9999-12-31')
   ) AS temp_1 (customer_id, region_id, node_id, start_date, end_date);
 
-
+DROP TABLE IF EXISTS customer_transactions
 CREATE TABLE customer_transactions (
   customer_id INTEGER,
   txn_date DATE,
