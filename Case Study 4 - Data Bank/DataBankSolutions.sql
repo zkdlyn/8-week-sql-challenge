@@ -116,55 +116,71 @@ ORDER BY month_trunc;
 
 
 --What is the closing balance for each customer at the end of the month?
-WITH transactions_sum_cte AS(
-	SELECT
-		customer_id,
-		DATETRUNC(month, txn_date) AS month_trunc,
-		SUM(CASE WHEN txn_type = 'deposit' 
-			THEN txn_amount ELSE 0 END) AS deposits,
-		SUM(CASE WHEN txn_type = 'withdrawal' 
-			THEN txn_amount ELSE 0 END) AS withdrawals,
-		SUM(CASE WHEN txn_type = 'purchase' 
-			THEN txn_amount ELSE 0 END) AS purchases
+WITH monthly_txn_cte AS(
+	SELECT customer_id,
+	       DATETRUNC(month, txn_date) AS month_trunc,
+		   DATENAME(month, txn_date) AS month_name,
+	       SUM(
+			CASE WHEN txn_type = 'deposit' THEN txn_amount
+			ELSE -txn_amount END
+			) AS txn_total
 	FROM customer_transactions
-	GROUP BY 
-		customer_id,
-		DATETRUNC(month, txn_date), 
-		DATENAME(month, txn_date)
-		
-)
-SELECT
-	customer_id,
-	DATENAME(month, month_trunc) AS month,
-	SUM(deposits - withdrawals - purchases) OVER (
-        PARTITION BY customer_id
-        ORDER BY month_trunc
-        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-    ) AS closing_balance
-FROM transactions_sum_cte
-ORDER BY customer_id, month_trunc
-
+	GROUP BY customer_id,  
+		DATETRUNC(month, txn_date), DATENAME(month, txn_date)
+)SELECT customer_id,
+	       month_name,
+	       COALESCE(SUM(txn_total) OVER(
+			PARTITION BY customer_id 
+			ORDER BY month_trunc 
+			ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 
+			0) AS closing_balance
+	FROM monthly_txn_cte;
 
 --What is the percentage of customers who increase their closing balance by more than 5%?
 
-WITH transactions_sum_cte AS(
-	SELECT
-		customer_id,
-		DATETRUNC(month, txn_date) AS month_trunc,
-		SUM(CASE WHEN txn_type = 'deposit' 
-			THEN txn_amount ELSE 0 END) AS deposits,
-		SUM(CASE WHEN txn_type = 'withdrawal' 
-			THEN txn_amount ELSE 0 END) AS withdrawals,
-		SUM(CASE WHEN txn_type = 'purchase' 
-			THEN txn_amount ELSE 0 END) AS purchases
+WITH monthly_txn_cte AS(
+	SELECT customer_id,
+	       DATETRUNC(month, txn_date) AS month_trunc,
+		   DATENAME(month, txn_date) AS month_name,
+	       SUM(
+			CASE WHEN txn_type = 'deposit' THEN txn_amount
+			ELSE -txn_amount END
+			) AS txn_total
 	FROM customer_transactions
-	GROUP BY 
+	GROUP BY customer_id,  
+		DATETRUNC(month, txn_date), DATENAME(month, txn_date)
+), closing_bal_cte AS (
+	SELECT customer_id,
+		month_name,
+	    month_trunc,
+	    COALESCE(SUM(txn_total) OVER(
+		PARTITION BY customer_id 
+		ORDER BY month_trunc 
+		ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 
+		0) AS closing_balance
+	FROM monthly_txn_cte
+
+), changes_cte AS (
+	SELECT 
 		customer_id,
-		DATETRUNC(month, txn_date), 
-		DATENAME(month, txn_date)
-)
-SELECT
-	customer_id,
-	SUM(deposits - withdrawals - purchases) AS balance
-FROM transactions_sum_cte
-GROUP BY customer_id
+		month_name,
+		ROW_NUMBER() OVER (
+            PARTITION BY customer_id
+            ORDER BY month_trunc DESC
+        ) AS monthn,
+		closing_balance,
+		LAG(closing_balance) OVER(PARTITION BY customer_id
+		ORDER BY month_trunc
+		) AS prev_bal,
+		(closing_balance - 
+		LAG(closing_balance) OVER( PARTITION BY customer_id
+		ORDER BY month_trunc
+		))/ NULLIF(LAG(closing_balance) OVER(
+		PARTITION BY customer_id
+		ORDER BY month_trunc
+		),0) *100 AS pct_change
+	FROM closing_bal_cte
+) SELECT 
+	100.0*COUNT(DISTINCT customer_id) /(SELECT COUNT(DISTINCT customer_id) FROM customer_transactions) AS pct
+	FROM changes_cte
+	WHERE pct_change > 5.0 AND monthn =1
