@@ -112,7 +112,8 @@ SELECT
 FROM transaction_cnt_cte
 WHERE deposit_cnt >1 AND (purchase_cnt = 1 OR withdrawal_cnt = 1)
 GROUP BY month_trunc, month
-ORDER BY month_trunc
+ORDER BY month_trunc;
+
 
 --What is the closing balance for each customer at the end of the month?
 WITH transactions_sum_cte AS(
@@ -146,3 +147,24 @@ ORDER BY customer_id, month_trunc
 
 --What is the percentage of customers who increase their closing balance by more than 5%?
 
+WITH transactions_sum_cte AS(
+	SELECT
+		customer_id,
+		DATETRUNC(month, txn_date) AS month_trunc,
+		SUM(CASE WHEN txn_type = 'deposit' 
+			THEN txn_amount ELSE 0 END) AS deposits,
+		SUM(CASE WHEN txn_type = 'withdrawal' 
+			THEN txn_amount ELSE 0 END) AS withdrawals,
+		SUM(CASE WHEN txn_type = 'purchase' 
+			THEN txn_amount ELSE 0 END) AS purchases
+	FROM customer_transactions
+	GROUP BY 
+		customer_id,
+		DATETRUNC(month, txn_date), 
+		DATENAME(month, txn_date)
+)
+SELECT
+	customer_id,
+	SUM(deposits - withdrawals - purchases) AS balance
+FROM transactions_sum_cte
+GROUP BY customer_id

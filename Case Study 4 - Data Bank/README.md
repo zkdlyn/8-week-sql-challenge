@@ -195,9 +195,7 @@ FROM reallocation_days_cte
 | Europe      | 15     | 24            | 28            |
 
 
-> #### :bulb: Important Findings
-> - 
-> 
+
 ---
 
 ### B. Customer Transactions
@@ -221,19 +219,149 @@ GROUP BY txn_type
 
 #### 2. What is the average total historical deposit counts and amounts for all customers?
 ```
+WITH deposits_cte AS (
+	SELECT
+		customer_id,
+		COUNT(txn_type)*1.0 AS deposit_cnt,
+		SUM(txn_amount)*1.0 AS deposit_sum
+	FROM customer_transactions
+	WHERE txn_type = 'deposit'
+	GROUP BY customer_id
+)
+SELECT
+	AVG(deposit_cnt) AS avg_deposit_cnt,
+	AVG(deposit_sum) AS avg_deposit_sum
+FROM deposits_cte
+```
+
+| avg_deposit_cnt | avg_deposit_sum |
+| ---- | ----|
+| 5.342 | 2718.336|
+
+#### 3. For each month - how many Data Bank customers make more than 1 deposit and either 1 purchase or 1 withdrawal in a single month?
+
+```
+WITH transaction_cnt_cte AS(
+	SELECT
+		DATETRUNC(month, txn_date) AS month_trunc,
+		DATENAME(month, txn_date) AS month,
+		customer_id,
+		SUM(CASE WHEN txn_type = 'deposit' THEN 1 END) AS deposit_cnt,
+		SUM(CASE WHEN txn_type = 'withdrawal' THEN 1 END) AS withdrawal_cnt,
+		SUM(CASE WHEN txn_type = 'purchase' THEN 1 END) AS purchase_cnt
+	FROM customer_transactions
+	GROUP BY 
+		DATETRUNC(month, txn_date), 
+		DATENAME(month, txn_date),
+		customer_id
+)
+SELECT 
+	month,
+	COUNT(customer_id) AS customer_count
+FROM transaction_cnt_cte
+WHERE deposit_cnt >1 AND (purchase_cnt = 1 OR withdrawal_cnt = 1)
+GROUP BY month_trunc, month
+ORDER BY month_trunc
+```
+| month | count |
+| --- | --- |
+| January | 115 |
+| February | 108 |
+| March | 113 | 
+| April | 50 |
+
+#### 4. What is the closing balance for each customer at the end of the month?
+```
+WITH monthly_txn_cte AS(
+	SELECT customer_id,
+	       DATETRUNC(month, txn_date) AS month_trunc,
+		   DATENAME(month, txn_date) AS month_name,
+	       SUM(
+			CASE WHEN txn_type = 'deposit' THEN txn_amount
+			ELSE -txn_amount END
+			) AS txn_total
+	FROM customer_transactions
+	GROUP BY customer_id,  
+		DATETRUNC(month, txn_date), DATENAME(month, txn_date)
+)SELECT customer_id,
+	       month_name,
+	       COALESCE(SUM(txn_total) OVER(
+			PARTITION BY customer_id 
+			ORDER BY month_trunc 
+			ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 
+			0) AS closing_balance
+	FROM monthly_txn_cte
+```
+
+| customer_id | month    | closing_balance |
+| :---------- | :------- | :-------------- |
+| 1           | January  | 312             |
+| 1           | March    | -640            |
+| 2           | January  | 549             |
+| 2           | March    | 610             |
+| ... | ... | ... |
+| 499 | January  | -304 |
+| 499 | February | 1415 |
+| 499 | March    | 599  |
+| 500 | January  | 1594 |
+| 500 | February | 2981 |
+| 500 | March    | 2251 |
+
+#### 5. What is the percentage of customers who increase their closing balance by more than 5%?
 
 ```
 
-#### 3. For each month - how many Data Bank customers make more than 1 deposit and either 1 purchase or 1 withdrawal in a single month?
-#### 4. What is the closing balance for each customer at the end of the month?
-#### 5. What is the percentage of customers who increase their closing balance by more than 5%?
+WITH monthly_txn_cte AS(
+	SELECT customer_id,
+	       DATETRUNC(month, txn_date) AS month_trunc,
+		   DATENAME(month, txn_date) AS month_name,
+	       SUM(
+			CASE WHEN txn_type = 'deposit' THEN txn_amount
+			ELSE -txn_amount END
+			) AS txn_total
+	FROM customer_transactions
+	GROUP BY customer_id,  
+		DATETRUNC(month, txn_date), DATENAME(month, txn_date)
+), closing_bal_cte AS (
+	SELECT customer_id,
+		month_name,
+	    month_trunc,
+	    COALESCE(SUM(txn_total) OVER(
+		PARTITION BY customer_id 
+		ORDER BY month_trunc 
+		ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 
+		0) AS closing_balance
+	FROM monthly_txn_cte
 
-#### 4. What is the closing balance for each customer at the end of the month?
+), changes_cte AS (
+	SELECT 
+		customer_id,
+		month_name,
+		ROW_NUMBER() OVER (
+            PARTITION BY customer_id
+            ORDER BY month_trunc DESC
+        ) AS monthn,
+		closing_balance,
+		LAG(closing_balance) OVER(PARTITION BY customer_id
+		ORDER BY month_trunc
+		) AS prev_bal,
+		(closing_balance - 
+		LAG(closing_balance) OVER( PARTITION BY customer_id
+		ORDER BY month_trunc
+		))/ NULLIF(LAG(closing_balance) OVER(
+		PARTITION BY customer_id
+		ORDER BY month_trunc
+		),0) *100 AS pct_change
+	FROM closing_bal_cte
+) SELECT 
+	100.0*COUNT(DISTINCT customer_id) /(SELECT COUNT(DISTINCT customer_id) FROM customer_transactions) AS pct
+	FROM changes_cte
+```
 
-#### 5. What is the percentage of customers who increase their closing balance by more than 5%?
+| pct |
+| --- |
+| 19.20 |
 
-> #### :bulb: Important Findings
-> - 
 
 
 ---
